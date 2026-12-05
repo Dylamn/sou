@@ -6,6 +6,7 @@ members = ["crates/*"]
 edition = "2024"
 version = "0.1.0"
 authors = ["Dylan Vallée <dylan.vallee@hotmail.com>"]
+publish = false
 license = "MIT"
 
 [workspace.lints]
