@@ -7,7 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-sou-core = { path = "../sou-core" }
+sou-core.workspace = true
 
 [lints]
 workspace = true

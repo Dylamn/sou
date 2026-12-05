@@ -13,3 +13,5 @@ license = "MIT"
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+sou-core = { path = "crates/sou-core" }
+sou-store = { path = "crates/sou-store" }

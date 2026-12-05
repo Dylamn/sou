@@ -11,8 +11,8 @@ name = "sou"
 path = "src/main.rs"
 
 [dependencies]
-sou-core = { path = "../sou-core" }
-sou-store = { path = "../sou-store" }
+sou-core.workspace = true
+sou-store.workspace = true
 
 [lints]
 workspace = true
