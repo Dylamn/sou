@@ -2,6 +2,8 @@
 name = "sou-core"
 edition.workspace = true
 version.workspace = true
+authors.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
