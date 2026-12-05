@@ -1,3 +1,15 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+authors = ["Dylan Vallée <dylan.vallee@hotmail.com>"]
+publish = false
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
