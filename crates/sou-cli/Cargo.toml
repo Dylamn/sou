@@ -1,0 +1,18 @@
+[package]
+name = "sou-cli"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sou"
+path = "src/main.rs"
+
+[dependencies]
+sou-core.workspace = true
+sou-store.workspace = true
+
+[lints]
+workspace = true

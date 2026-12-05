@@ -1,0 +1,13 @@
+[package]
+name = "sou-store"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+sou-core.workspace = true
+
+[lints]
+workspace = true
