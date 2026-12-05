@@ -9,7 +9,7 @@ authors = ["Dylan Vallée <dylan.vallee@hotmail.com>"]
 publish = false
 license = "MIT"
 
-[workspace.lints]
-rust = { unsafe_code = "forbid" }
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [workspace.dependencies]
