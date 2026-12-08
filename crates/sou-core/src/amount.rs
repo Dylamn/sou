@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
@@ -21,7 +22,11 @@ impl Amount {
 
     /// Creates an `Amount` instance using cents.
     pub fn from_cents(value: i64) -> Result<Amount, AmountError> {
-        Ok(Amount(value))
+        match value.cmp(&0i64) {
+            Ordering::Less => Err(AmountError::Negative),
+            Ordering::Equal => Err(AmountError::Zero),
+            Ordering::Greater => Ok(Amount(value)),
+        }
     }
 }
 
@@ -37,7 +42,12 @@ impl FromStr for Amount {
 
 impl Display for Amount {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        todo!()
+        let whole = self.cents() / 100;
+        let decimals = self.cents() % 100;
+
+        write!(f, "{}.{:02} €", whole, decimals )?;
+
+        Ok(())
     }
 }
 
