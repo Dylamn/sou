@@ -122,6 +122,17 @@ mod tests {
         }
 
         #[test]
+        fn zero_with_leading_zeros_is_rejected() {
+            for input in ["00", "000", "00.00", "000.0", "00,0", " 00 "] {
+                assert_eq!(
+                    Amount::from_str(input).unwrap_err(),
+                    AmountError::Zero,
+                    "input: {input:?}"
+                );
+            }
+        }
+
+        #[test]
         fn one_cent_is_the_smallest_amount() {
             assert_eq!(Amount::from_str("0.01").unwrap(), Amount(1));
             assert_eq!(Amount::from_str("0,05").unwrap(), Amount(5));
