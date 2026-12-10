@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::fmt::{Display, Formatter};
+use std::num::IntErrorKind;
 use std::str::FromStr;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -33,10 +34,36 @@ impl Amount {
 impl FromStr for Amount {
     type Err = AmountError;
 
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(Amount(
-            s.parse::<i64>().map_err(|_| AmountError::InvalidFormat)?,
-        ))
+    fn from_str(input_str: &str) -> Result<Self, Self::Err> {
+        let input_str = input_str.trim();
+
+        if input_str.starts_with('-') {
+            if input_str.len() == 1 {
+                return Err(AmountError::InvalidFormat);
+            }
+            return Err(AmountError::Negative);
+        }
+
+        let formatted_str = input_str.replacen(',', ".", 1);
+
+        let (whole, decimals) = formatted_str
+            .split_once('.')
+            .unwrap_or((&formatted_str, "0"));
+
+        if !is_ascii_numeric(whole) || !is_ascii_numeric(decimals) {
+            return Err(AmountError::InvalidFormat);
+        }
+
+        let whole = parse_number(whole)?;
+        let decimals = parse_decimals(decimals)?;
+
+        let total = whole
+            .checked_mul(100)
+            .ok_or(AmountError::TooLarge)?
+            .checked_add(decimals)
+            .ok_or(AmountError::TooLarge)?;
+
+        Amount::from_cents(total)
     }
 }
 
@@ -45,10 +72,57 @@ impl Display for Amount {
         let whole = self.cents() / 100;
         let decimals = self.cents() % 100;
 
-        write!(f, "{}.{:02} €", whole, decimals )?;
-
-        Ok(())
+        write!(f, "{}.{:02} €", whole, decimals)
     }
+}
+
+/// Returns `true` if every character of `input` is an ASCII digit (`0`-`9`).
+///
+/// Signs, whitespace, separators and non-ASCII digits are all rejected.
+/// An empty string returns `true`, so callers must handle emptiness separately.
+fn is_ascii_numeric(input: &str) -> bool {
+    input.as_bytes().iter().all(u8::is_ascii_digit)
+}
+
+/// Parses the fractional part of an amount (the digits after the separator)
+/// into cents.
+///
+/// A single digit means tenths of a euro, so `"5"` gives `50`. Two digits
+/// are read as cents, so `"05"` gives `5`.
+///
+/// # Errors
+///
+/// - [`AmountError::InvalidFormat`] if `input_str` is empty or not numeric.
+/// - [`AmountError::TooManyDecimals`] if `input_str` has more than two digits.
+fn parse_decimals(input_str: &str) -> Result<i64, AmountError> {
+    let input_str = match input_str.len() {
+        0 => Err(AmountError::InvalidFormat),
+        1 => Ok(input_str.to_string() + "0"), // .5 becomes .50
+        2 => Ok(input_str.to_string()),
+        _ => Err(AmountError::TooManyDecimals),
+    }?;
+
+    parse_number(input_str.as_str())
+}
+
+/// Parses `input_str` as an `i64` and turns parse failures into [`AmountError`]s.
+///
+/// This relies on [`str::parse`], which also accepts a leading `+` or `-`.
+/// Callers that only want plain digits should check with [`is_ascii_numeric`] first.
+///
+/// # Errors
+///
+/// - [`AmountError::TooLarge`] if the value does not fit in an `i64`.
+/// - [`AmountError::InvalidFormat`] for any other parse failure, such as an
+///   empty string or non-digit characters.
+fn parse_number(input_str: &str) -> Result<i64, AmountError> {
+    input_str.parse::<i64>().map_err(|err| {
+        if err.kind() == &IntErrorKind::PosOverflow {
+            AmountError::TooLarge
+        } else {
+            AmountError::InvalidFormat
+        }
+    })
 }
 
 #[cfg(test)]
