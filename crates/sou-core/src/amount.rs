@@ -254,7 +254,7 @@ mod tests {
         #[test]
         fn malformed_input_is_rejected() {
             for input in [
-                "", "abc", "12.", ".50", "1.2.3", "12,5.0", "12.5,0", "-", ".",
+                "", "abc", "12.", ".50", "1.2.3", "12,5.0", "12.5,0", "-", ".", "-1.2.3"
             ] {
                 assert_eq!(
                     Amount::from_str(input).unwrap_err(),
