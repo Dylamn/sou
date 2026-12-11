@@ -5,10 +5,15 @@ use std::str::FromStr;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum AmountError {
+    /// Value being parsed is not a valid numeric value.
     InvalidFormat,
+    /// Value being parsed is negative.
     Negative,
+    /// Integer is too large to store.
     TooLarge,
+    /// More than two decimal digits (no rounding is done).
     TooManyDecimals,
+    /// Amount is zero (0, 0.00, 00,0…); an Amount must be positive.
     Zero,
 }
 
