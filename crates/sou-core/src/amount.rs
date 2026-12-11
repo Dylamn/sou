@@ -170,6 +170,10 @@ mod tests {
         #[test]
         fn more_than_two_decimal_digits_is_rejected() {
             assert_eq!(
+                Amount::from_str("12.505").unwrap_err(),
+                AmountError::TooManyDecimals
+            );
+            assert_eq!(
                 Amount::from_str("9.000").unwrap_err(),
                 AmountError::TooManyDecimals
             );
