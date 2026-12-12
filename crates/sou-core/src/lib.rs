@@ -7,5 +7,8 @@
 //! Domain terms (Expense, Amount, Category, Label, Date, Report) are defined
 //! in `GLOSSARY.md`, at the root of the repository.
 mod amount;
+mod category;
 
 pub use amount::{Amount, AmountError};
+pub use category::{Category, CategoryError};
+
