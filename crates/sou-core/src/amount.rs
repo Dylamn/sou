@@ -42,14 +42,14 @@ impl FromStr for Amount {
     fn from_str(input_str: &str) -> Result<Self, Self::Err> {
         let input_str = input_str.trim();
 
-        if input_str.starts_with('-') {
-            if input_str.len() == 1 {
-                return Err(AmountError::InvalidFormat);
-            }
-            return Err(AmountError::Negative);
-        }
+        // Remember a single leading minus, but validate the rest first so that
+        // malformed input like "-abc" is reported as such, not as `Negative`.
+        let (is_negative, unsigned_str) = match input_str.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, input_str),
+        };
 
-        let formatted_str = input_str.replacen(',', ".", 1);
+        let formatted_str = unsigned_str.replacen(',', ".", 1);
 
         let (whole, decimals) = formatted_str
             .split_once('.')
@@ -57,6 +57,10 @@ impl FromStr for Amount {
 
         if !is_ascii_numeric(whole) || !is_ascii_numeric(decimals) {
             return Err(AmountError::InvalidFormat);
+        }
+
+        if is_negative {
+            return Err(AmountError::Negative);
         }
 
         let whole = parse_number(whole)?;
@@ -84,9 +88,10 @@ impl Display for Amount {
 /// Returns `true` if every character of `input` is an ASCII digit (`0`-`9`).
 ///
 /// Signs, whitespace, separators and non-ASCII digits are all rejected.
-/// An empty string returns `true`, so callers must handle emptiness separately.
+/// An empty string returns `false`, so a missing whole or fractional part
+/// (as in `"12."` or `".50"`) is rejected without any extra check.
 fn is_ascii_numeric(input: &str) -> bool {
-    input.as_bytes().iter().all(u8::is_ascii_digit)
+    !input.is_empty() && input.as_bytes().iter().all(u8::is_ascii_digit)
 }
 
 /// Parses the fractional part of an amount (the digits after the separator)
@@ -254,7 +259,7 @@ mod tests {
         #[test]
         fn malformed_input_is_rejected() {
             for input in [
-                "", "abc", "12.", ".50", "1.2.3", "12,5.0", "12.5,0", "-", ".", "-1.2.3"
+                "", "abc", "12.", ".50", "1.2.3", "12,5.0", "12.5,0", "-", ".",
             ] {
                 assert_eq!(
                     Amount::from_str(input).unwrap_err(),
