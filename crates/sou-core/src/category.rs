@@ -8,7 +8,12 @@ pub struct Category(String);
 
 impl Category {
     pub fn new(name: &str) -> Result<Category, CategoryError> {
-        todo!()
+        let clean_name = name.trim().to_lowercase();
+        if clean_name.is_empty() {
+            return Err(CategoryError::Empty);
+        }
+
+        Ok(Category(clean_name))
     }
 }
 
