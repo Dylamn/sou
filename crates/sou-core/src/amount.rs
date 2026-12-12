@@ -265,6 +265,17 @@ mod tests {
         }
 
         #[test]
+        fn malformed_input_with_a_leading_minus_is_rejected_as_invalid_format() {
+            for input in ["-abc", "--1", "-1.2.3", "-12.", "-.50", "-+1", "- 1"] {
+                assert_eq!(
+                    Amount::from_str(input).unwrap_err(),
+                    AmountError::InvalidFormat,
+                    "input: {input:?}"
+                );
+            }
+        }
+
+        #[test]
         fn thousands_separators_and_currency_symbols_are_rejected() {
             for input in ["1 000", "1,000.50", "1.000,50", "12 €", "€12", "12€"] {
                 assert_eq!(
