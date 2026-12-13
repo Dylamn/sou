@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+rusqlite.workspace = true
 sou-core.workspace = true
 
 [lints]

@@ -13,5 +13,6 @@ license = "MIT"
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+rusqlite = { version = "0.44.0" }
 sou-core = { path = "crates/sou-core" }
 sou-store = { path = "crates/sou-store" }
