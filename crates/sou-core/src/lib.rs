@@ -11,4 +11,3 @@ mod category;
 
 pub use amount::{Amount, AmountError};
 pub use category::{Category, CategoryError};
-
