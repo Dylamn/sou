@@ -17,7 +17,7 @@ use rusqlite::Connection;
 ///   order.
 /// - Never edit a migration that has already been applied to a database:
 ///   add a new one instead.
-const MIGRATION_FILES: &[&str] = &[];
+const MIGRATION_FILES: &[&str] = &[include_str!("./sql/0001_categories_table.sql")];
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum MigrationError {
