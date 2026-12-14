@@ -282,4 +282,113 @@ mod tests {
             assert_eq!(revision("-- Revision: 12abc\n"), malformed_number("12abc"));
         }
     }
+
+    /// Consistency checks between the `sql/` directory and the code.
+    ///
+    /// The number in a filename (`0001_…`) exists only so that a file explorer
+    /// lists migrations in order; the code never reads it, it trusts the
+    /// `-- Revision:` header. Two sources of truth can drift apart silently,
+    /// and `include_str!` cannot discover files on its own, so a `.sql` file
+    /// can also exist on disk without being listed in `MIGRATION_FILES` (or
+    /// the reverse). These tests read the directory (tests only, never in
+    /// production) to catch both mistakes at `cargo test` time rather than
+    /// at the first run against a real database.
+    mod filenames {
+        use super::*;
+        use std::collections::BTreeSet;
+        use std::fs;
+        use std::path::Path;
+
+        struct SqlFile {
+            name: String,
+            content: String,
+        }
+
+        /// Every `.sql` file in `src/migrations/sql`, sorted by name.
+        /// `CARGO_MANIFEST_DIR` keeps the path independent of the directory
+        /// `cargo test` is launched from.
+        fn sql_files_on_disk() -> Vec<SqlFile> {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/migrations/sql");
+
+            let mut files: Vec<SqlFile> = fs::read_dir(&dir)
+                .unwrap_or_else(|err| panic!("cannot read {}: {err}", dir.display()))
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "sql"))
+                .map(|path| SqlFile {
+                    name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                    content: fs::read_to_string(&path).unwrap(),
+                })
+                .collect();
+
+            files.sort_by(|a, b| a.name.cmp(&b.name));
+            assert!(!files.is_empty(), "no .sql file found in {}", dir.display());
+            files
+        }
+
+        /// The number in front of the first `_`: `0001_categories.sql` -> `1`.
+        fn filename_prefix(name: &str) -> Option<u16> {
+            let (digits, _) = name.split_once('_')?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            digits.parse().ok()
+        }
+
+        #[test]
+        fn filenames_start_with_digits_followed_by_an_underscore() {
+            for file in sql_files_on_disk() {
+                assert!(
+                    filename_prefix(&file.name).is_some(),
+                    "{:?} should look like `0001_some_name.sql`",
+                    file.name
+                );
+            }
+        }
+
+        #[test]
+        fn filename_prefix_matches_the_revision_header() {
+            for file in sql_files_on_disk() {
+                let from_name = filename_prefix(&file.name);
+                let from_header = revision(&file.content).ok();
+
+                assert!(
+                    from_name.is_some() && from_name == from_header,
+                    "{:?}: filename says {from_name:?}, header says {from_header:?}",
+                    file.name
+                );
+            }
+        }
+
+        #[test]
+        fn every_file_on_disk_is_registered_in_migration_files() {
+            let on_disk: BTreeSet<u16> = sql_files_on_disk()
+                .iter()
+                .map(|file| revision(&file.content).unwrap())
+                .collect();
+            let registered: BTreeSet<u16> = MIGRATION_FILES
+                .iter()
+                .map(|content| revision(content).unwrap())
+                .collect();
+
+            assert_eq!(
+                on_disk, registered,
+                "`sql/` and `MIGRATION_FILES` list different revisions"
+            );
+        }
+
+        #[test]
+        fn revisions_on_disk_are_unique() {
+            let revisions: Vec<u16> = sql_files_on_disk()
+                .iter()
+                .map(|file| revision(&file.content).unwrap())
+                .collect();
+            let unique: BTreeSet<u16> = revisions.iter().copied().collect();
+
+            assert_eq!(
+                revisions.len(),
+                unique.len(),
+                "two files share a revision: {revisions:?}"
+            );
+        }
+    }
 }
