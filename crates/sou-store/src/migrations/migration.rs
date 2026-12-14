@@ -1,3 +1,4 @@
+use std::num::IntErrorKind;
 use rusqlite::Connection;
 
 /// The content of every migration, embedded in the binary at compile time
@@ -88,7 +89,37 @@ fn increment_user_version(conn: &Connection) -> rusqlite::Result<()> {
 /// > Leading zeros are accepted.
 ///
 fn revision(migration_content: &str) -> Result<u16, MigrationError> {
-    todo!()
+    let revision_number = migration_content
+        .lines()
+        .next()
+        .ok_or(MigrationError::MigrationMalformed)?
+        .trim()
+        .strip_prefix("-- Revision:")
+        .ok_or(MigrationError::MigrationMalformed)?
+        .trim();
+
+    if revision_number.is_empty() {
+        return Err(MigrationError::MigrationMalformed);
+    } else if !revision_number.as_bytes().iter().all(u8::is_ascii_digit) {
+        return Err(MigrationError::RevisionNumberMalformed {
+            found: revision_number.into(),
+        });
+    }
+
+    let revision_number = revision_number.parse::<u16>().map_err(|err| {
+        if err.kind() == &IntErrorKind::PosOverflow {
+            return MigrationError::RevisionNumberTooLarge;
+        }
+        MigrationError::RevisionNumberMalformed {
+            found: revision_number.to_owned(),
+        }
+    })?;
+
+    if revision_number == 0 {
+        return Err(MigrationError::RevisionNumberIsZero);
+    }
+
+    Ok(revision_number)
 }
 
 #[cfg(test)]
