@@ -45,7 +45,7 @@ pub enum MigrationError {
 /// database). The migrations come from `MIGRATION_FILES`, whose revisions
 /// are read with [`revision`].
 ///
-/// # Behavior
+/// # Behaviour
 ///
 /// - Only migrations whose revision is strictly greater than `user_version`
 ///   are applied, in ascending revision order.
@@ -65,6 +65,11 @@ pub fn migrate(conn: &Connection) -> Result<(), MigrationError> {
     apply_migrations(conn, MIGRATION_FILES)
 }
 
+/// Takes a batch of migration and apply them sequentially.
+/// Do not apply migration the database schema already seen.
+fn apply_migrations(conn: &Connection, migrations: &[&str]) -> Result<(), MigrationError> {
+    todo!()
+}
 
 /// Retrieve the SQLite `user_version` pragma, which holds the schema version.
 fn get_user_version(conn: &Connection) -> Result<u16, MigrationError> {
@@ -149,6 +154,93 @@ fn map_sql_error(sql_error: Error) -> MigrationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
+
+    /// Creates an in-memory SQLite database.
+    fn create_connection() -> Connection {
+        Connection::open_in_memory().unwrap()
+    }
+
+    /// Real checks asserting that the « release » database successfully
+    /// upgrades to the target (most up-to-date schema version).
+    mod migration {
+        use super::*;
+
+        #[test]
+        fn fresh_database_gets_the_categories_table() {
+            assert!(migrate(&create_connection()).is_ok())
+        }
+
+        #[test]
+        fn fresh_database_ends_at_the_latest_migration() {
+            let last_migration = MIGRATION_FILES.last().unwrap();
+            let rev_num = revision(last_migration).unwrap();
+            let conn = create_connection();
+
+            migrate(&conn).unwrap();
+
+            assert_eq!(rev_num, get_user_version(&conn).unwrap());
+        }
+
+        #[test]
+        fn migrating_twice_is_a_no_op() {
+            let conn = create_connection();
+
+            migrate(&conn).unwrap();
+            let schema_version = get_user_version(&conn).unwrap();
+            // Runs a second migration process.
+            migrate(&conn).unwrap();
+
+            assert_eq!(schema_version, get_user_version(&conn).unwrap());
+        }
+    }
+
+    mod apply_migrations {
+        use super::*;
+
+        #[test]
+        fn only_newer_migrations_are_applied() {
+            todo!()
+        }
+
+        #[test]
+        fn migrations_are_applied_in_revision_order() {
+            todo!()
+        }
+
+        #[test]
+        fn user_version_is_the_revision_not_a_count() {
+            todo!()
+        }
+
+        #[test]
+        fn every_statement_of_a_migration_is_run() {
+            todo!()
+        }
+
+        #[test]
+        fn failing_migration_returns_the_sqlite_error() {
+            todo!()
+        }
+
+        #[test]
+        fn failing_migration_is_fully_rolled_back() {
+            todo!()
+        }
+
+        #[test]
+        fn migrations_before_a_failing_one_are_kept() {
+            todo!()
+        }
+
+        #[test]
+        fn malformed_header_is_reported_and_nothing_is_applied() {
+            // Behaviour to pick/decide:
+            //   - Parse all headers, reject before applying,
+            //   - Parse header on the go, reject at a bad file.
+            todo!()
+        }
+    }
 
     mod revision {
         use super::*;
