@@ -75,7 +75,7 @@ fn increment_user_version(conn: &Connection) -> rusqlite::Result<()> {
     let current_version = get_user_version(conn)?;
     let sql_statement = "PRAGMA user_version = {?1}";
 
-    conn.execute(&sql_statement, [current_version + 1])?;
+    conn.execute(sql_statement, [current_version + 1])?;
     Ok(())
 }
 
