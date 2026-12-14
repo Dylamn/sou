@@ -1,5 +1,5 @@
+use rusqlite::{Connection, Error};
 use std::num::IntErrorKind;
-use rusqlite::Connection;
 
 /// The content of every migration, embedded in the binary at compile time
 /// with [`include_str!`] from the `sql/` directory next to this file.
@@ -31,6 +31,10 @@ pub enum MigrationError {
     RevisionNumberTooLarge,
     /// Revision number must be strictly positive, capped to [`u16::MAX`].
     RevisionNumberIsZero,
+    /// When a revision number to bump is less or equal than the current version.
+    InconsistentRevisionNumber { current: u16, target: u16 },
+    /// Bubble up the underlying SQL error given by [`rusqlite::Error`].
+    SQLError(String),
 }
 
 /// Bring the database schema up to date by applying, in order, every
@@ -57,26 +61,40 @@ pub enum MigrationError {
 /// Fails if a migration file is malformed (see [`MigrationError`]) or if
 /// SQLite rejects the SQL of a migration. Migrations that were applied
 /// before the failing one are kept.
-pub fn migrate(conn: &Connection) -> () {
-    todo!()
+pub fn migrate(conn: &Connection) -> Result<(), MigrationError> {
+    apply_migrations(conn, MIGRATION_FILES)
 }
 
 
 /// Retrieve the SQLite `user_version` pragma, which holds the schema version.
-fn get_user_version(conn: &Connection) -> rusqlite::Result<i64> {
-    let user_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-
-    Ok(user_version)
+fn get_user_version(conn: &Connection) -> Result<u16, MigrationError> {
+    conn.pragma_query_one::<u16>(None, "user_version")
+        .map_err(map_sql_error)
 }
 
-/// Increment the SQLite `user_version` pragma.
+/// Set the SQLite `user_version` pragma with the provided number.
 /// Primarily used after applying a migration, before a transaction being sent.
-fn increment_user_version(conn: &Connection) -> rusqlite::Result<()> {
+///
+/// It checks that the current version (theoretically outdated) is smaller than
+/// the provided integer.
+///
+/// # Errors
+///
+/// Fails if the provided number is less or equal to
+/// the current stored value (see [`MigrationError`]).
+fn set_user_version(conn: &Connection, target_rev: u16) -> Result<(), MigrationError> {
     let current_version = get_user_version(conn)?;
-    let sql_statement = "PRAGMA user_version = {?1}";
 
-    conn.execute(sql_statement, [current_version + 1])?;
-    Ok(())
+    if current_version >= target_rev {
+        // This is unlikely.
+        return Err(MigrationError::InconsistentRevisionNumber {
+            current: current_version,
+            target: target_rev,
+        });
+    }
+
+    conn.pragma_update(None, "user_version", target_rev)
+        .map_err(map_sql_error)
 }
 
 /// Find and parse the revision number of a migration file,
@@ -120,6 +138,12 @@ fn revision(migration_content: &str) -> Result<u16, MigrationError> {
     }
 
     Ok(revision_number)
+}
+
+/// A utility shorthand function that takes a [`rusqlite::Error`] and transform
+/// it into a [`MigrationError::SQLError`] which holds the SQL backtrace.
+fn map_sql_error(sql_error: Error) -> MigrationError {
+    MigrationError::SQLError(sql_error.to_string())
 }
 
 #[cfg(test)]
