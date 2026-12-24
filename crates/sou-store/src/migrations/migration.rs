@@ -168,7 +168,12 @@ mod tests {
 
         #[test]
         fn fresh_database_gets_the_categories_table() {
-            assert!(migrate(&create_connection()).is_ok())
+            let conn = create_connection();
+
+            let result = migrate(&conn);
+
+            assert!(result.is_ok());
+            assert!(conn.table_exists(None, "categories").unwrap());
         }
 
         #[test]
@@ -186,59 +191,151 @@ mod tests {
         fn migrating_twice_is_a_no_op() {
             let conn = create_connection();
 
+            // Act #1
             migrate(&conn).unwrap();
             let schema_version = get_user_version(&conn).unwrap();
+            conn.execute("INSERT INTO categories (name) VALUES ('x');", [])
+                .unwrap();
+
+            // Act #2
             // Runs a second migration process.
             migrate(&conn).unwrap();
 
             assert_eq!(schema_version, get_user_version(&conn).unwrap());
+
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM categories", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, 1);
         }
     }
 
     mod apply_migrations {
         use super::*;
+        use std::assert_matches;
 
         #[test]
         fn only_newer_migrations_are_applied() {
-            todo!()
+            let conn = create_connection();
+            set_user_version(&conn, 1).unwrap();
+
+            let migrations = [
+                "-- Revision: 0001\nCREATE TABLE a (id INTEGER);",
+                "-- Revision: 0002\nCREATE TABLE b (id INTEGER);",
+            ];
+
+            apply_migrations(&conn, &migrations).unwrap();
+
+            assert!(!conn.table_exists(None, "a").unwrap());
+            assert!(conn.table_exists(None, "b").unwrap());
+            assert_eq!(get_user_version(&conn).unwrap(), 2);
         }
 
         #[test]
         fn migrations_are_applied_in_revision_order() {
-            todo!()
+            let conn = create_connection();
+            // Deliberately listed out of order.
+            let migrations = [
+                "-- Revision: 0002\nINSERT INTO fake VALUES (999);",
+                "-- Revision: 0001\nCREATE TABLE fake (id INTEGER);",
+            ];
+
+            // Order is proven by success.
+            apply_migrations(&conn, &migrations).unwrap();
+
+            assert_eq!(get_user_version(&conn).unwrap(), 2);
+
+            let id: i64 = conn
+                .query_row("SELECT id FROM fake", [], |row| row.get(0))
+                .unwrap();
+
+            assert_eq!(id, 999);
         }
 
         #[test]
         fn user_version_is_the_revision_not_a_count() {
-            todo!()
+            let conn = create_connection();
+            // Two migrations, `user_version` is not the count of migration.
+            let migrations = [
+                "-- Revision: 0001\nCREATE TABLE a (id INTEGER);",
+                "-- Revision: 0005\nCREATE TABLE b (id INTEGER);",
+            ];
+
+            apply_migrations(&conn, &migrations).unwrap();
+
+            assert_eq!(get_user_version(&conn).unwrap(), 5);
+            assert!(conn.table_exists(None, "a").unwrap());
+            assert!(conn.table_exists(None, "b").unwrap());
         }
 
         #[test]
         fn every_statement_of_a_migration_is_run() {
-            todo!()
+            let conn = create_connection();
+            let migrations = [
+                "-- Revision: 0001\nCREATE TABLE one (id INTEGER);\nCREATE TABLE two (id INTEGER);",
+            ];
+
+            apply_migrations(&conn, &migrations).unwrap();
+
+            assert_eq!(get_user_version(&conn).unwrap(), 1);
+            assert!(conn.table_exists(None, "one").unwrap());
+            assert!(conn.table_exists(None, "two").unwrap());
         }
 
         #[test]
         fn failing_migration_returns_the_sqlite_error() {
-            todo!()
+            let conn = create_connection();
+            let migrations = ["-- Revision: 0001\nCREATE CHAIR comfy (id INTEGER);"];
+
+            let error = apply_migrations(&conn, &migrations).unwrap_err();
+
+            assert_matches!(error, MigrationError::SQLError(_));
         }
 
         #[test]
         fn failing_migration_is_fully_rolled_back() {
-            todo!()
+            let conn = create_connection();
+            let migrations = [
+                "-- Revision: 0001\nCREATE TABLE one (id INTEGER);\nCREATE CHAIR two (id INTEGER);",
+            ];
+
+            let err = apply_migrations(&conn, &migrations).unwrap_err();
+
+            assert_matches!(err, MigrationError::SQLError(_));
+            assert_eq!(get_user_version(&conn).unwrap(), 0);
+            assert!(!conn.table_exists(None, "one").unwrap());
         }
 
         #[test]
         fn migrations_before_a_failing_one_are_kept() {
-            todo!()
+            let conn = create_connection();
+            let migrations = [
+                "-- Revision: 0001\nCREATE TABLE a (id INTEGER);",
+                "-- Revision: 0002\nCREATE CHAIR c (id INTEGER);",
+            ];
+
+            apply_migrations(&conn, &migrations).unwrap_err();
+            assert_eq!(get_user_version(&conn).unwrap(), 1);
+            assert!(conn.table_exists(None, "a").unwrap());
         }
 
         #[test]
         fn malformed_header_is_reported_and_nothing_is_applied() {
-            // Behaviour to pick/decide:
-            //   - Parse all headers, reject before applying,
-            //   - Parse header on the go, reject at a bad file.
-            todo!()
+            // Parse all headers, reject before applying,
+            let conn = create_connection();
+
+            let migrations = [
+                "-- Revision: 0001\nCREATE TABLE good (id INTEGER);",
+                "CREATE TABLE malformed (id INTEGER);",
+                "-- Revision: 0003\nCREATE TABLE nice (id INTEGER);",
+            ];
+
+            let error = apply_migrations(&conn, &migrations).unwrap_err();
+
+            assert_eq!(error, MigrationError::MigrationMalformed);
+            assert!(!conn.table_exists(None, "good").unwrap());
+            assert!(!conn.table_exists(None, "malformed").unwrap());
+            assert!(!conn.table_exists(None, "nice").unwrap());
         }
     }
 
