@@ -20,6 +20,39 @@ use std::num::IntErrorKind;
 ///   add a new one instead.
 const MIGRATION_FILES: &[&str] = &[include_str!("./sql/0001_categories_table.sql")];
 
+/// A migration file whose revision header has been parsed.
+///
+/// It pairs the revision number with the SQL it came from, so that the
+/// header is read once and the migrations can then be sorted, checked for
+/// duplicates and applied without parsing it again.
+///
+/// The SQL is borrowed, not copied: a `Migration` cannot outlive the
+/// `&str` it was built from (in practice, the content embedded in
+/// `MIGRATION_FILES`).
+struct Migration<'a> {
+    /// Revision number read from the `-- Revision: XXXX` header, strictly
+    /// positive. It is what `user_version` holds once the migration is applied.
+    revision: u16,
+    /// The whole content of the file, header included. SQLite treats the
+    /// header as a comment, so it is run as is.
+    sql: &'a str,
+}
+
+impl<'a> Migration<'a> {
+    /// Build a [`Migration`] from the content of a migration file.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the error returned by [`revision`] if the header is
+    /// missing or invalid.
+    fn parse(sql: &'a str) -> Result<Self, MigrationError> {
+        Ok(Self {
+            revision: revision(sql)?,
+            sql,
+        })
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum MigrationError {
     /// Two migration have the same revision number.
@@ -45,7 +78,7 @@ pub enum MigrationError {
 /// The schema version is stored in SQLite's `user_version` pragma and is
 /// the revision number of the last migration applied (`0` on a fresh
 /// database). The migrations come from `MIGRATION_FILES`, whose revisions
-/// are read with [`revision`].
+/// are read with `revision`.
 ///
 /// # Behaviour
 ///
@@ -70,34 +103,40 @@ pub fn migrate(conn: &mut Connection) -> Result<(), MigrationError> {
 /// Takes a batch of migration and apply them sequentially.
 /// Do not apply migration the database schema already seen.
 fn apply_migrations(conn: &mut Connection, migrations: &[&str]) -> Result<(), MigrationError> {
-    let mut migrations_by_rev: Vec<(u16, &str)> = migrations
+    let mut migrations_by_rev = migrations
         .iter()
-        .map(|content| Ok((revision(content)?, *content)))
-        .collect::<Result<_, _>>()?;
+        .map(|sql| Migration::parse(sql))
+        .collect::<Result<Vec<_>, _>>()?;
 
-    migrations_by_rev.sort_by_key(|(rev, _)| *rev);
-    if let Some(pair) = migrations_by_rev.windows(2).find(|w| w[0].0 == w[1].0) {
+    migrations_by_rev.sort_by_key(|migration: &Migration| migration.revision);
+    if let Some(pair) = migrations_by_rev
+        .windows(2)
+        .find(|w| w[0].revision == w[1].revision)
+    {
         return Err(MigrationError::DuplicateRevision {
-            duplicate: pair[0].0,
+            duplicate: pair[0].revision,
         });
     }
 
-    for (rev, content) in migrations_by_rev {
+    for migration in migrations_by_rev {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_sql_error)?;
 
         let schema_version = get_user_version(&tx)?;
-        if schema_version >= rev {
-            println!("Skipping migration {rev}, already applied.");
+        if schema_version >= migration.revision {
+            println!(
+                "Skipping migration {}, already applied.",
+                migration.revision
+            );
             continue;
         }
 
-        println!("Applying migration {}", rev);
+        println!("Applying migration {}", migration.revision);
 
-        tx.execute_batch(content).map_err(map_sql_error)?;
+        tx.execute_batch(migration.sql).map_err(map_sql_error)?;
 
-        set_user_version(&tx, rev)?;
+        set_user_version(&tx, migration.revision)?;
         tx.commit().map_err(map_sql_error)?;
     }
 
