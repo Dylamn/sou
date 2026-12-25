@@ -1,7 +1,7 @@
 use rusqlite::{Connection, Result};
 
-pub fn get_connection() -> Result<Connection> {
-    let conn = Connection::open("db.sqlite3")?;
+pub fn get_connection(db_path: &str) -> Result<Connection> {
+    let conn = Connection::open(db_path)?;
 
     Ok(conn)
 }
