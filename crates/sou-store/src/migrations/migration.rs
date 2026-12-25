@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Error};
+use rusqlite::{Connection, Error, TransactionBehavior};
 use std::num::IntErrorKind;
 
 /// The content of every migration, embedded in the binary at compile time
@@ -61,14 +61,41 @@ pub enum MigrationError {
 /// Fails if a migration file is malformed (see [`MigrationError`]) or if
 /// SQLite rejects the SQL of a migration. Migrations that were applied
 /// before the failing one are kept.
-pub fn migrate(conn: &Connection) -> Result<(), MigrationError> {
+pub fn migrate(conn: &mut Connection) -> Result<(), MigrationError> {
     apply_migrations(conn, MIGRATION_FILES)
 }
 
 /// Takes a batch of migration and apply them sequentially.
 /// Do not apply migration the database schema already seen.
-fn apply_migrations(conn: &Connection, migrations: &[&str]) -> Result<(), MigrationError> {
-    todo!()
+fn apply_migrations(conn: &mut Connection, migrations: &[&str]) -> Result<(), MigrationError> {
+    let mut migrations: Vec<&&str> = migrations.iter().collect();
+    migrations.sort();
+
+    if !migrations.iter().all(|content| revision(content).is_ok()) {
+        return Err(MigrationError::MigrationMalformed);
+    }
+
+    for content in migrations {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sql_error)?;
+
+        let schema_version = get_user_version(&tx)?;
+        let migration_revision = revision(content)?;
+        if schema_version >= migration_revision {
+            println!("Skipping migration {migration_revision}, already applied.");
+            continue;
+        }
+
+        println!("Applying migration {}", migration_revision);
+
+        tx.execute_batch(content).map_err(map_sql_error)?;
+
+        set_user_version(&tx, migration_revision)?;
+        tx.commit().map_err(map_sql_error)?;
+    }
+
+    Ok(())
 }
 
 /// Retrieve the SQLite `user_version` pragma, which holds the schema version.
@@ -168,9 +195,9 @@ mod tests {
 
         #[test]
         fn fresh_database_gets_the_categories_table() {
-            let conn = create_connection();
+            let mut conn = create_connection();
 
-            let result = migrate(&conn);
+            let result = migrate(&mut conn);
 
             assert!(result.is_ok());
             assert!(conn.table_exists(None, "categories").unwrap());
@@ -180,26 +207,26 @@ mod tests {
         fn fresh_database_ends_at_the_latest_migration() {
             let last_migration = MIGRATION_FILES.last().unwrap();
             let rev_num = revision(last_migration).unwrap();
-            let conn = create_connection();
+            let mut conn = create_connection();
 
-            migrate(&conn).unwrap();
+            migrate(&mut conn).unwrap();
 
             assert_eq!(rev_num, get_user_version(&conn).unwrap());
         }
 
         #[test]
         fn migrating_twice_is_a_no_op() {
-            let conn = create_connection();
+            let mut conn = create_connection();
 
             // Act #1
-            migrate(&conn).unwrap();
+            migrate(&mut conn).unwrap();
             let schema_version = get_user_version(&conn).unwrap();
             conn.execute("INSERT INTO categories (name) VALUES ('x');", [])
                 .unwrap();
 
             // Act #2
             // Runs a second migration process.
-            migrate(&conn).unwrap();
+            migrate(&mut conn).unwrap();
 
             assert_eq!(schema_version, get_user_version(&conn).unwrap());
 
@@ -216,7 +243,7 @@ mod tests {
 
         #[test]
         fn only_newer_migrations_are_applied() {
-            let conn = create_connection();
+            let mut conn = create_connection();
             set_user_version(&conn, 1).unwrap();
 
             let migrations = [
@@ -224,7 +251,7 @@ mod tests {
                 "-- Revision: 0002\nCREATE TABLE b (id INTEGER);",
             ];
 
-            apply_migrations(&conn, &migrations).unwrap();
+            apply_migrations(&mut conn, &migrations).unwrap();
 
             assert!(!conn.table_exists(None, "a").unwrap());
             assert!(conn.table_exists(None, "b").unwrap());
@@ -233,7 +260,7 @@ mod tests {
 
         #[test]
         fn migrations_are_applied_in_revision_order() {
-            let conn = create_connection();
+            let mut conn = create_connection();
             // Deliberately listed out of order.
             let migrations = [
                 "-- Revision: 0002\nINSERT INTO fake VALUES (999);",
@@ -241,7 +268,7 @@ mod tests {
             ];
 
             // Order is proven by success.
-            apply_migrations(&conn, &migrations).unwrap();
+            apply_migrations(&mut conn, &migrations).unwrap();
 
             assert_eq!(get_user_version(&conn).unwrap(), 2);
 
@@ -254,14 +281,14 @@ mod tests {
 
         #[test]
         fn user_version_is_the_revision_not_a_count() {
-            let conn = create_connection();
+            let mut conn = create_connection();
             // Two migrations, `user_version` is not the count of migration.
             let migrations = [
                 "-- Revision: 0001\nCREATE TABLE a (id INTEGER);",
                 "-- Revision: 0005\nCREATE TABLE b (id INTEGER);",
             ];
 
-            apply_migrations(&conn, &migrations).unwrap();
+            apply_migrations(&mut conn, &migrations).unwrap();
 
             assert_eq!(get_user_version(&conn).unwrap(), 5);
             assert!(conn.table_exists(None, "a").unwrap());
@@ -270,12 +297,12 @@ mod tests {
 
         #[test]
         fn every_statement_of_a_migration_is_run() {
-            let conn = create_connection();
+            let mut conn = create_connection();
             let migrations = [
                 "-- Revision: 0001\nCREATE TABLE one (id INTEGER);\nCREATE TABLE two (id INTEGER);",
             ];
 
-            apply_migrations(&conn, &migrations).unwrap();
+            apply_migrations(&mut conn, &migrations).unwrap();
 
             assert_eq!(get_user_version(&conn).unwrap(), 1);
             assert!(conn.table_exists(None, "one").unwrap());
@@ -284,22 +311,22 @@ mod tests {
 
         #[test]
         fn failing_migration_returns_the_sqlite_error() {
-            let conn = create_connection();
+            let mut conn = create_connection();
             let migrations = ["-- Revision: 0001\nCREATE CHAIR comfy (id INTEGER);"];
 
-            let error = apply_migrations(&conn, &migrations).unwrap_err();
+            let error = apply_migrations(&mut conn, &migrations).unwrap_err();
 
             assert_matches!(error, MigrationError::SQLError(_));
         }
 
         #[test]
         fn failing_migration_is_fully_rolled_back() {
-            let conn = create_connection();
+            let mut conn = create_connection();
             let migrations = [
                 "-- Revision: 0001\nCREATE TABLE one (id INTEGER);\nCREATE CHAIR two (id INTEGER);",
             ];
 
-            let err = apply_migrations(&conn, &migrations).unwrap_err();
+            let err = apply_migrations(&mut conn, &migrations).unwrap_err();
 
             assert_matches!(err, MigrationError::SQLError(_));
             assert_eq!(get_user_version(&conn).unwrap(), 0);
@@ -308,13 +335,13 @@ mod tests {
 
         #[test]
         fn migrations_before_a_failing_one_are_kept() {
-            let conn = create_connection();
+            let mut conn = create_connection();
             let migrations = [
                 "-- Revision: 0001\nCREATE TABLE a (id INTEGER);",
                 "-- Revision: 0002\nCREATE CHAIR c (id INTEGER);",
             ];
 
-            apply_migrations(&conn, &migrations).unwrap_err();
+            apply_migrations(&mut conn, &migrations).unwrap_err();
             assert_eq!(get_user_version(&conn).unwrap(), 1);
             assert!(conn.table_exists(None, "a").unwrap());
         }
@@ -322,7 +349,7 @@ mod tests {
         #[test]
         fn malformed_header_is_reported_and_nothing_is_applied() {
             // Parse all headers, reject before applying,
-            let conn = create_connection();
+            let mut conn = create_connection();
 
             let migrations = [
                 "-- Revision: 0001\nCREATE TABLE good (id INTEGER);",
@@ -330,7 +357,7 @@ mod tests {
                 "-- Revision: 0003\nCREATE TABLE nice (id INTEGER);",
             ];
 
-            let error = apply_migrations(&conn, &migrations).unwrap_err();
+            let error = apply_migrations(&mut conn, &migrations).unwrap_err();
 
             assert_eq!(error, MigrationError::MigrationMalformed);
             assert!(!conn.table_exists(None, "good").unwrap());
