@@ -69,7 +69,13 @@ pub enum MigrationError {
     /// When a revision number to bump is less or equal than the current version.
     InconsistentRevisionNumber { current: u16, target: u16 },
     /// Bubble up the underlying SQL error given by [`rusqlite::Error`].
-    SQLError(String),
+    ///
+    /// `revision` is the migration being applied when the error occurred,
+    /// or `None` when it is not tied to one (e.g. reading `user_version`).
+    SQLError {
+        revision: Option<u16>,
+        message: String,
+    },
 }
 
 /// Bring the database schema up to date by applying, in order, every
@@ -121,7 +127,7 @@ fn apply_migrations(conn: &mut Connection, migrations: &[&str]) -> Result<(), Mi
     for migration in migrations_by_rev {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(map_sql_error)?;
+            .map_err(|e| map_sql_error(e, Some(migration.revision)))?;
 
         let schema_version = get_user_version(&tx)?;
         if schema_version >= migration.revision {
@@ -134,10 +140,12 @@ fn apply_migrations(conn: &mut Connection, migrations: &[&str]) -> Result<(), Mi
 
         println!("Applying migration {}", migration.revision);
 
-        tx.execute_batch(migration.sql).map_err(map_sql_error)?;
+        tx.execute_batch(migration.sql)
+            .map_err(|e| map_sql_error(e, Some(migration.revision)))?;
 
         set_user_version(&tx, migration.revision)?;
-        tx.commit().map_err(map_sql_error)?;
+        tx.commit()
+            .map_err(|e| map_sql_error(e, Some(migration.revision)))?;
     }
 
     Ok(())
@@ -146,7 +154,7 @@ fn apply_migrations(conn: &mut Connection, migrations: &[&str]) -> Result<(), Mi
 /// Retrieve the SQLite `user_version` pragma, which holds the schema version.
 fn get_user_version(conn: &Connection) -> Result<u16, MigrationError> {
     conn.pragma_query_one::<u16>(None, "user_version")
-        .map_err(map_sql_error)
+        .map_err(|e| map_sql_error(e, None))
 }
 
 /// Set the SQLite `user_version` pragma with the provided number.
@@ -171,7 +179,7 @@ fn set_user_version(conn: &Connection, target_rev: u16) -> Result<(), MigrationE
     }
 
     conn.pragma_update(None, "user_version", target_rev)
-        .map_err(map_sql_error)
+        .map_err(|e| map_sql_error(e, Some(target_rev)))
 }
 
 /// Find and parse the revision number of a migration file,
@@ -219,8 +227,11 @@ fn revision(migration_content: &str) -> Result<u16, MigrationError> {
 
 /// A utility shorthand function that takes a [`rusqlite::Error`] and transform
 /// it into a [`MigrationError::SQLError`] which holds the SQL backtrace.
-fn map_sql_error(sql_error: rusqlite::Error) -> MigrationError {
-    MigrationError::SQLError(sql_error.to_string())
+fn map_sql_error(sql_error: rusqlite::Error, revision: Option<u16>) -> MigrationError {
+    MigrationError::SQLError {
+        revision,
+        message: sql_error.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -361,7 +372,13 @@ mod tests {
 
             let error = apply_migrations(&mut conn, &migrations).unwrap_err();
 
-            assert_matches!(error, MigrationError::SQLError(_));
+            assert_matches!(
+                error,
+                MigrationError::SQLError {
+                    revision: Some(1),
+                    ..
+                }
+            );
         }
 
         #[test]
@@ -373,7 +390,13 @@ mod tests {
 
             let err = apply_migrations(&mut conn, &migrations).unwrap_err();
 
-            assert_matches!(err, MigrationError::SQLError(_));
+            assert_matches!(
+                err,
+                MigrationError::SQLError {
+                    revision: Some(1),
+                    ..
+                }
+            );
             assert_eq!(get_user_version(&conn).unwrap(), 0);
             assert!(!conn.table_exists(None, "one").unwrap());
         }
