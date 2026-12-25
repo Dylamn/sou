@@ -1,3 +1,3 @@
 mod migration;
 
-pub use migration::{migrate, MigrationError};
+pub use migration::{MigrationError, migrate};

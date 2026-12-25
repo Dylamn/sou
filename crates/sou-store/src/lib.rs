@@ -15,4 +15,4 @@
 mod database;
 mod migrations;
 
-pub use migrations::{migrate, MigrationError};
+pub use migrations::{MigrationError, migrate};

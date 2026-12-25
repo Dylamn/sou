@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Error, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior};
 use std::num::IntErrorKind;
 
 /// The content of every migration, embedded in the binary at compile time
@@ -22,6 +22,8 @@ const MIGRATION_FILES: &[&str] = &[include_str!("./sql/0001_categories_table.sql
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum MigrationError {
+    /// Two migration have the same revision number.
+    DuplicateRevision { duplicate: u16 },
     /// File is malformed, main reason is that the file doesn't hold
     /// the required first line `-- Revision: XXXX`.
     MigrationMalformed,
@@ -68,30 +70,34 @@ pub fn migrate(conn: &mut Connection) -> Result<(), MigrationError> {
 /// Takes a batch of migration and apply them sequentially.
 /// Do not apply migration the database schema already seen.
 fn apply_migrations(conn: &mut Connection, migrations: &[&str]) -> Result<(), MigrationError> {
-    let mut migrations: Vec<&&str> = migrations.iter().collect();
-    migrations.sort();
+    let mut migrations_by_rev: Vec<(u16, &str)> = migrations
+        .iter()
+        .map(|content| Ok((revision(content)?, *content)))
+        .collect::<Result<_, _>>()?;
 
-    if !migrations.iter().all(|content| revision(content).is_ok()) {
-        return Err(MigrationError::MigrationMalformed);
+    migrations_by_rev.sort_by_key(|(rev, _)| *rev);
+    if let Some(pair) = migrations_by_rev.windows(2).find(|w| w[0].0 == w[1].0) {
+        return Err(MigrationError::DuplicateRevision {
+            duplicate: pair[0].0,
+        });
     }
 
-    for content in migrations {
+    for (rev, content) in migrations_by_rev {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(map_sql_error)?;
 
         let schema_version = get_user_version(&tx)?;
-        let migration_revision = revision(content)?;
-        if schema_version >= migration_revision {
-            println!("Skipping migration {migration_revision}, already applied.");
+        if schema_version >= rev {
+            println!("Skipping migration {rev}, already applied.");
             continue;
         }
 
-        println!("Applying migration {}", migration_revision);
+        println!("Applying migration {}", rev);
 
         tx.execute_batch(content).map_err(map_sql_error)?;
 
-        set_user_version(&tx, migration_revision)?;
+        set_user_version(&tx, rev)?;
         tx.commit().map_err(map_sql_error)?;
     }
 
@@ -174,7 +180,7 @@ fn revision(migration_content: &str) -> Result<u16, MigrationError> {
 
 /// A utility shorthand function that takes a [`rusqlite::Error`] and transform
 /// it into a [`MigrationError::SQLError`] which holds the SQL backtrace.
-fn map_sql_error(sql_error: Error) -> MigrationError {
+fn map_sql_error(sql_error: rusqlite::Error) -> MigrationError {
     MigrationError::SQLError(sql_error.to_string())
 }
 
@@ -363,6 +369,78 @@ mod tests {
             assert!(!conn.table_exists(None, "good").unwrap());
             assert!(!conn.table_exists(None, "malformed").unwrap());
             assert!(!conn.table_exists(None, "nice").unwrap());
+        }
+
+        #[test]
+        fn migrations_are_ordered_by_revision_number_not_by_text() {
+            let mut conn = create_connection();
+            // Compared as text, "10" < "2". Without zero padding, only a
+            // numeric comparison puts `fake` before the INSERT.
+            let migrations = [
+                "-- Revision: 10\nINSERT INTO fake VALUES (999);",
+                "-- Revision: 2\nCREATE TABLE fake (id INTEGER);",
+            ];
+
+            apply_migrations(&mut conn, &migrations).unwrap();
+
+            assert_eq!(get_user_version(&conn).unwrap(), 10);
+            let id: i64 = conn
+                .query_row("SELECT id FROM fake", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(id, 999);
+        }
+
+        #[test]
+        fn duplicate_revisions_are_rejected_and_nothing_is_applied() {
+            let mut conn = create_connection();
+            let migrations = [
+                "-- Revision: 0001\nCREATE TABLE a (id INTEGER);",
+                "-- Revision: 0001\nCREATE TABLE b (id INTEGER);",
+            ];
+
+            assert_matches!(
+                apply_migrations(&mut conn, &migrations).unwrap_err(),
+                MigrationError::DuplicateRevision { duplicate: _ }
+            );
+
+            assert_eq!(get_user_version(&conn).unwrap(), 0);
+            assert!(!conn.table_exists(None, "a").unwrap());
+            assert!(!conn.table_exists(None, "b").unwrap());
+        }
+
+        #[test]
+        fn revision_errors_are_propagated_as_is() {
+            let cases = [
+                (
+                    "-- Revision: 65536\nSELECT 1;",
+                    MigrationError::RevisionNumberTooLarge,
+                ),
+                (
+                    "-- Revision: 0\nSELECT 1;",
+                    MigrationError::RevisionNumberIsZero,
+                ),
+                (
+                    "-- Revision: 1x\nSELECT 1;",
+                    MigrationError::RevisionNumberMalformed { found: "1x".into() },
+                ),
+            ];
+
+            for (content, expected) in cases {
+                let mut conn = create_connection();
+
+                let error = apply_migrations(&mut conn, &[content]).unwrap_err();
+
+                assert_eq!(error, expected, "for {content:?}");
+            }
+        }
+
+        #[test]
+        fn no_migrations_is_a_no_op() {
+            let mut conn = create_connection();
+
+            apply_migrations(&mut conn, &[]).unwrap();
+
+            assert_eq!(get_user_version(&conn).unwrap(), 0);
         }
     }
 
