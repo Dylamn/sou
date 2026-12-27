@@ -1,12 +1,30 @@
+use std::error::Error;
+use std::fmt::{Display, Formatter};
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum CategoryError {
     Empty,
 }
 
+impl Display for CategoryError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => write!(f, "Provided category name is empty"),
+        }
+    }
+}
+
+
+impl Error for CategoryError {}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct Category(String);
 
 impl Category {
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+
     pub fn new(name: &str) -> Result<Category, CategoryError> {
         let clean_name = name.trim().to_lowercase();
         if clean_name.is_empty() {

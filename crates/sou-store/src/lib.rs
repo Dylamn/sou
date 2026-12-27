@@ -12,7 +12,12 @@
 //!
 //! Domain terms (Expense, Amount, Category, Label, Date, Report) are defined
 //! in `GLOSSARY.md`, at the root of the repository.
+mod category;
 mod database;
+mod error;
 mod migrations;
 
+pub use category::insert_category;
+pub use database::get_connection;
+pub use error::StoreError;
 pub use migrations::{MigrationError, migrate};
